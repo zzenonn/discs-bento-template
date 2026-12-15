@@ -13,7 +13,7 @@ description: >-
 
 # bento/slides — for AI agents
 
-**Guide version `1.2.6`** · document format `bento/slides` (v1). This
+**Guide version `1.3.2`** · document format `bento/slides` (v1). This
 guide matches the bento/slides shell of the same version. A deck's `#bento-doc`
 JSON is always the source of truth — if it was written by a newer shell it may
 carry features beyond this guide; unknown keys are ignored, never fatal.
@@ -73,42 +73,93 @@ lives in ONE plaintext block near the top:
 > ### Before you read a deck: it may carry its own keys
 >
 > If a deck has live collaboration switched on, its `#bento-doc` block contains
-> the credentials to that session — the room key, and depending on the copy, a
-> writer or owner private key. That is deliberate and it is what makes sharing
-> work without accounts: **the file is the invitation**, so opening a copy joins
-> the room.
+> a `collab` object with the credentials to that session. That is deliberate and
+> it is what makes sharing work without accounts: **the file is the
+> invitation**, so opening a copy joins the room.
 >
 > The consequence is easy to miss, because nothing about a document looks like a
 > credential. Anything that receives the file receives the room: a chat, a
-> ticket, a harness, a model provider's logs. Not because anything is broken —
-> that is simply what the file is.
+> ticket, a harness, a model provider's logs. Nothing about the authoring work
+> needs the keys, so copies for agents leave them out:
 >
-> **So, before you take a deck into your context:**
+> - **Any key in `collab` is access.** The room key alone reads the room live,
+>   including everything the relay has stored, and on older (unsigned) rooms it
+>   writes too. Private keys (`ownerPriv`, `writerPriv`, `invite`, `audience`)
+>   add writing, inviting and removing members on top.
+> - **A read-only copy is not key-free.** *Save read-only copy…* keeps the room
+>   key, so it still opens the live room for whoever holds it.
+> - **In the browser, read with `window.bento.read()`** (or
+>   `window.bento.compact()`): the document with the sharing keys left out. In
+>   the app, *Save ▾ → Copy document JSON* gives the same copy.
+>   `window.bento.doc` and `serialize()` are the raw file and carry the keys.
+>   `window.bento.validate()` reports any key as `collab-secrets-present`.
+> - **Editing a file on disk:** check which `collab` fields exist by NAME without
+>   printing their values (for example, a script that prints
+>   `Object.keys(doc.collab ?? {})` only), read the document with `collab`
+>   removed, and when you write back, restore the original `collab` object
+>   exactly as it was. A file written back without it drops out of its room.
 >
-> 1. Look for a `"collab"` key in the document. No `collab`, or a `collab` with
->    no `ownerPriv` / `writerPriv` / `invite`, and there is nothing to leak.
-> 2. If those are present, **say so before continuing.** The person may not know
->    their deck is live, and they are the only one who can decide.
-> 3. Prefer a copy that carries no keys: *Save ▾ → Save read-only copy…* or
->    *Share → Stop sharing* on a duplicate. In the browser,
->    `window.bento.validate()` reports this as `collab-secrets-present`.
->
-> Editing the JSON in place is fine and does not change any of this — the
-> exposure is in *reading* the file, not writing it. And note that removing the
-> keys after the fact does not retract them: if a shared deck has already gone
-> somewhere, the remedy is *Share → Rotate keys*, which revokes the old room.
+> If a deck with keys has already gone somewhere, the remedy is
+> *Share → Reset access…*, which revokes the old room. Removing the keys after
+> the fact does not retract them.
 
 Two ways to work with it:
 
 1. **File harness** (Claude Code, agent sandboxes): edit the JSON inside the
    `#bento-doc` block in place. Escape every `<` in the JSON as `\u003c`
    so the block can never contain a literal `</script>`. Leave everything else in the
-   file untouched.
+   file untouched, and handle `collab` as the box above says: read without it,
+   write it back exactly as it was.
+
+   **A deck that has been shared live is the exception.** If `collab` holds a
+   `sync` field (check by name, as above), don't edit the block by hand: the
+   text you change must also go into that sync state, or a later open can put
+   the old text back. Use the edit tool, which writes the document and its
+   sync state together. It is one file with no dependencies; run it with Node:
+
+   ```sh
+   curl -fsSO https://bento.page/tools/bento-edit.mjs
+   node bento-edit.mjs extract deck.bento.html > doc.json   # the document, sharing keys left out
+   # edit doc.json
+   node bento-edit.mjs apply deck.bento.html doc.json       # or --out <new file>
+   ```
+
+   `apply` keeps the file's identity and sharing keys as they were. If it
+   refuses a box, change that box in Bento instead. With no `collab.sync`,
+   edit in place as above.
 2. **Chat round-trip** (any chatbot): the user copies the JSON out via
    *Save → Copy document JSON*, you return a full replacement document,
    they paste it back via *Save → Replace from JSON…* (undoable).
-   In the browser console: `window.bento.doc` (read) /
-   `window.bento.loadDoc(json)` (write, undoable).
+   In the browser console: `window.bento.read()` (read, sharing keys left
+   out) / `window.bento.loadDoc(json)` (write, undoable; the open deck keeps
+   its own session).
+
+**Reading a deck without its pictures.** A deck saved by a current version
+of Slides keeps its picture data in the top-level `assets` map (elements say
+`"src": "asset:<key>"`) and writes that map LAST, on its OWN line. Inside the
+`#bento-doc` block:
+
+```
+{"$schema":…,"format":"bento/slides",…,"slides":[…],
+"assets":{"a-3f2a":"data:image/jpeg;base64,/9j/4AAQ…"}}
+```
+
+One photo makes that second line megabytes long — far more than you can read
+— so never read it: stop at the line that starts `"assets":`, or load the JSON
+with a tool and drop the key (`jq 'del(.assets)'`; in Python
+`doc.pop('assets', None)`), then put it back unchanged when you write. The
+first line still holds `collab` if the deck has one, so handle it as the box
+above says. To add a picture, add one entry to `assets` and reference it as
+`asset:<key>`.
+
+Don't count on that layout in every file, though. It is how a deck is written
+from this version on; a deck last saved by an older version, produced by the
+PowerPoint converter, or edited by hand may be a single line with `assets`
+wherever the key fell, and older decks can carry a picture inline as a `data:`
+`src`. Other Bento apps differ too: Type keeps a picture inline in its
+document. If the block is not laid out as above, load the JSON with a tool and
+set the picture data aside (`assets`, and any long `data:` string) rather than
+reading the block as text.
 
 ---
 
@@ -293,7 +344,11 @@ without them — and elements should carry the full field set shown.
   `lineHeight`, optional `letterSpacing`.
 - **shape**: `shape` = `rect|ellipse|triangle|arrow|line|path`, `fill`, `stroke`,
   `strokeWidth`, `radius` (rect corner). Optional `fillGradient`
-  `{angle, stops:[{at:0..1, color}]}` (CSS-convention angle). Lines take
+  `{angle, stops:[{at:0..1, color}]}` (CSS-convention angle).
+  Optional, newer: `fillGradient.kind:"radial"` (+`cx`,`cy`,`r`),
+  `strokeAlign` (`inside|center|outside`), `strokeDashes:[dash,gap]`, rect
+  `radii:[tl,tr,br,bl]`, `flipX`/`flipY`, `hidden`, `alt`. A frame is a `rect`
+  with `layout`, and its children carry `parentId` (see format.md). Lines take
   their color from `fill` and draw horizontally across the box (rotate for
   vertical); `strokeStyle: solid|dashed|dotted`; tips `lineStart`/`lineEnd`
   = `arrow|dot|bar`. A `path` is a free vector: `d` (SVG path data) +
@@ -302,6 +357,24 @@ without them — and elements should carry the full field set shown.
   A **connector** is a `line` (or `path`) with `from`/`to: {el, side}` — its ends
   follow those elements and re-route when they move (side `"auto"` picks the
   nearest border). Make sure a shape's colour contrasts with its slide background.
+- **code** (not in the upstream guide; observed in the 1.2.6 source, renders in the 1.3.2 shell): `content` (raw
+  source, `\n` newlines, whitespace preserved, no wrapping), `grammarName`
+  (short built-in id: `js ts py java go rust kotlin swift csharp c cpp sh zsh
+  powershell sql json yaml toml xml html css graphql proto dockerfile makefile
+  hcl nix ruby php lua r dart elixir haskell scala …` plus line-based `diff` and
+  `md`; 75 total — **unknown ids silently fall back to `js`**), `fontSize`,
+  `fontFamily` (mono stack), `color` (plain identifiers only), `align`,
+  `valign`, `lineHeight`. Token colours come from the deck-wide
+  `theme.codePalette` `{c,s,n,k,f,p,a,d}` = comment, string, number, keyword,
+  call, punctuation, diff-added, diff-removed (no per-element palette; absent →
+  built-in scheme). No background — put a rect panel behind it. **Code morph:**
+  same id/`morphId` on consecutive slides + `transition:"morph"` → matching
+  tokens travel, new ones fade in; raise `present.morphSeconds` (default 0.65,
+  clamped 0.1–6) to ~1.0–1.2 so small token moves read as motion.
+  `grammarAssetId`/`themeAssetId`/`themeName` are reserved, not rendered.
+
+## The rules that make decks feel designed
+
 - **image**: `src` = data URI or `"asset:<key>"` into `doc.assets`,
   `fit: cover|contain|fill`, `radius`. Embed images as data URIs in
   `doc.assets` and reference them — the file must stay self-contained.
@@ -347,21 +420,6 @@ without them — and elements should carry the full field set shown.
   browsers require `muted:true` for a video to autoplay. **Embed only SHORT
   clips** — a big data URI bloats the file and makes it slow to open/save;
   host large media and reference its URL instead.
-- **code** (not in the upstream guide; from the 1.2.6 source): `content` (raw
-  source, `\n` newlines, whitespace preserved, no wrapping), `grammarName`
-  (short built-in id: `js ts py java go rust kotlin swift csharp c cpp sh zsh
-  powershell sql json yaml toml xml html css graphql proto dockerfile makefile
-  hcl nix ruby php lua r dart elixir haskell scala …` plus line-based `diff` and
-  `md`; 75 total — **unknown ids silently fall back to `js`**), `fontSize`,
-  `fontFamily` (mono stack), `color` (plain identifiers only), `align`,
-  `valign`, `lineHeight`. Token colours come from the deck-wide
-  `theme.codePalette` `{c,s,n,k,f,p,a,d}` = comment, string, number, keyword,
-  call, punctuation, diff-added, diff-removed (no per-element palette; absent →
-  built-in scheme). No background — put a rect panel behind it. **Code morph:**
-  same id/`morphId` on consecutive slides + `transition:"morph"` → matching
-  tokens travel, new ones fade in; raise `present.morphSeconds` (default 0.65,
-  clamped 0.1–6) to ~1.0–1.2 so small token moves read as motion.
-  `grammarAssetId`/`themeAssetId`/`themeName` are reserved, not rendered.
 
 ## The rules that make decks feel designed
 

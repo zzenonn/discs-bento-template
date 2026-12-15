@@ -5,6 +5,9 @@ A [Bento Slides](https://bento.page) theme for Ateneo DISCS, matching the
 `#00b0f0` and white, Roboto titles, Roboto Condensed body text, Fira Code for
 code, and the DISCS footer.
 
+Built on the Bento Slides 1.3.2 shell (`tools/shell.bento.html`, from
+<https://bento.page/releases/slides/Bento_Slides.bento.html>).
+
 A Bento deck is one self-contained HTML file. It opens in any browser with no
 install, and it is its own editor: press **Esc** to edit, **S** for the
 speaker view, **Ctrl/⌘ S** to save the file in place.
